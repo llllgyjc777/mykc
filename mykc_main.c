@@ -63,6 +63,9 @@
 #include <linux/kprobes.h>       /* ★ v4: register_kprobe 白嫖任意内核符号 (学 paradise) */
 #include <asm/pgtable.h>
 #include <asm/page.h>
+/* v35: 远程调用需要的头 */
+#include <asm/ptrace.h>
+#include <linux/sched/signal.h>
 /* ★ v3: 去掉 <asm/memory.h> —— 它会经 __pa/__va/MODULES_VADDR 宏展开引入 UND _text */
 
 #include "mykc.h"
@@ -541,6 +544,86 @@ static int install_fd_to_pid(u32 pid, u64 *out_fd)
 /* v33/v34: 内核不持有任何游戏语义，仅通用内存原语 */
 
 /* =====================================================================
+ *  [H] v35 远程调用
+ *      SIGSTOP 停到用户态 -> 装调用帧 -> SIGCONT -> 轮询 pc 回位 -> 恢复
+ * ===================================================================== */
+static long mykc_do_call(struct mykc_call __user *uarg)
+{
+    struct mykc_call req;
+    struct task_struct *t;
+    struct pt_regs *regs;
+    struct pt_regs saved;
+    struct pid *p;
+    int i;
+
+    if (copy_from_user(&req, uarg, sizeof(req)))
+        return -EFAULT;
+    if (req.pid <= 0 || !req.fn)
+        return -EINVAL;
+    if (req.nargs > 6)
+        return -EINVAL;
+    if (req.timeout_ms == 0 || req.timeout_ms > 60000)
+        req.timeout_ms = 5000;
+
+    p = find_get_pid(req.pid);
+    if (!p)
+        return -ESRCH;
+    t = get_pid_task(p, PIDTYPE_PID);
+    put_pid(p);
+    if (!t)
+        return -ESRCH;
+
+    /* 1. 停到用户态 */
+    send_sig(SIGSTOP, t, 1);
+    for (i = 0; i < 2000 && !task_is_stopped(t); i++)
+        msleep(1);
+    if (!task_is_stopped(t)) {
+        put_task_struct(t);
+        return -ETIMEDOUT;
+    }
+
+    /* 2. 装调用帧（保存原现场） */
+    regs = task_pt_regs(t);
+    memcpy(&saved, regs, sizeof(saved));
+    for (i = 0; i < 31; i++)
+        regs->regs[i] = 0;
+    for (i = 0; i < (int)req.nargs; i++)
+        regs->regs[i] = req.args[i];
+    regs->pc = req.fn;
+    regs->regs[30] = req.lr;
+
+    /* 3. 放行 */
+    send_sig(SIGCONT, t, 1);
+
+    /* 4. 轮询返回 */
+    req.ret = 0;
+    req.status = -ETIMEDOUT;
+    for (i = 0; i < (int)req.timeout_ms; i++) {
+        msleep(1);
+        if (task_pt_regs(t)->pc == req.lr) {
+            req.ret = task_pt_regs(t)->regs[0];
+            req.status = 0;
+            break;
+        }
+        if (task_is_stopped(t))
+            break;
+    }
+
+    /* 5. 恢复现场 */
+    send_sig(SIGSTOP, t, 1);
+    for (i = 0; i < 2000 && !task_is_stopped(t); i++)
+        msleep(1);
+    memcpy(task_pt_regs(t), &saved, sizeof(saved));
+    send_sig(SIGCONT, t, 1);
+
+    put_task_struct(t);
+
+    if (copy_to_user(uarg, &req, sizeof(req)))
+        return -EFAULT;
+    return req.status;
+}
+
+/* =====================================================================
  *  [G] ioctl 总入口
  * ===================================================================== */
 static long mykc_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
@@ -696,6 +779,10 @@ static long mykc_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
         if (copy_to_user(uarg, &fp, sizeof(fp))) return -EFAULT;
         return 0;
     }
+
+    /* v35: 远程调用 */
+    case MYKC_IO_CALL:
+        return mykc_do_call((struct mykc_call __user *)uarg);
 
     case MYKC_IO_SETFLAGS: {
         unsigned long fl;
