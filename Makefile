@@ -10,6 +10,10 @@ obj-m += mykc_core.o
 # All coordinate / projection / drawing logic lives in userspace.
 mykc_core-objs := mykc_main.o
 
+# v35: probe 模块（workflow 断言依赖它，不能删）
+obj-m += mykc_probe.o
+ccflags-mykc_probe.o := -DMYKC_STEP=0
+
 # ★★★ v16 诊断用: 最小加载探针 ★★★
 #   v15 在用户设备上 insmod 即重启, 需要逐层定位是 init 路径哪一步炸的。
 #   mykc_probe.ko 用 MYKC_STEP 宏分 6 级逐渐放开功能:
