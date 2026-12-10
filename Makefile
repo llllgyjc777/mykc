@@ -20,9 +20,6 @@ mykc_core-objs := mykc_main.o
 #     4 = + misc_register
 #     5 = + register_kprobe(report_cfi_failure)   <- 头号嫌疑
 #   用法: 改下面 MYKC_PROBE_STEP 的数值, 重新编译, 逐个试。
-MYKC_PROBE_STEP ?= 0
-obj-m += mykc_probe.o
-ccflags-mykc_probe.o := -DMYKC_STEP=$(MYKC_PROBE_STEP)
 ccflags-y += -Wno-unused-command-line-argument
 # ★ A 路线 (2026-10-16): mykc_cfi.o 提供 CFI 严格模式绕过
 #   原理: patch report_cfi_failure -> RET
