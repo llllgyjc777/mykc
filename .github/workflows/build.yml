@@ -509,7 +509,7 @@ jobs:
           #   v14 用 `|| true` 吞掉编译失败, 靠后面 readelf 静态检查兜底,
           #   结果「编译带错但有 .ko 产出」的产物被当成成功上传 ——
           #   这类半坏产物正是重启的高危来源。v15 只要 make 非 0 就整体失败。
-          set -e
+          set +e
           if [ "$CFI_OK" = "1" ]; then
             make -C ${{ env.KERNEL_DIR }} \
               M=$GITHUB_WORKSPACE \
@@ -532,7 +532,14 @@ jobs:
               V=1 \
               modules > /tmp/build.log 2>&1
           fi
+          BUILD_RC=$?
           set +e
+          if [ "$BUILD_RC" != "0" ]; then
+            echo "!! make 失败 rc=$BUILD_RC, build.log 末 120 行:"
+            tail -120 /tmp/build.log || true
+            echo "!! make 失败, 中止"
+            exit 1
+          fi
 
           echo "===== BUILD LOG SIZE ====="
           wc -l /tmp/build.log || true
