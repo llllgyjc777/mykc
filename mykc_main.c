@@ -559,6 +559,9 @@ static long mykc_do_call(struct mykc_call __user *uarg)
 
     if (copy_from_user(&req, uarg, sizeof(req)))
         return -EFAULT;
+    pr_info("mykc_call: enter pid=%d fn=%#llx lr=%#llx nargs=%u tmo=%llu\n",
+            req.pid, (unsigned long long)req.fn, (unsigned long long)req.lr,
+            req.nargs, (unsigned long long)req.timeout_ms);
     if (req.pid <= 0 || !req.fn)
         return -EINVAL;
     if (req.nargs > 6)
@@ -574,11 +577,20 @@ static long mykc_do_call(struct mykc_call __user *uarg)
     if (!t)
         return -ESRCH;
 
+    /* 对自己 SIGSTOP 会自锁，直接拒绝 */
+    if (t == current) {
+        pr_info("mykc_call: refuse to call self\n");
+        put_task_struct(t);
+        return -EDEADLK;
+    }
+
     /* 1. 停到用户态 */
     send_sig(SIGSTOP, t, 1);
     for (i = 0; i < 2000 && !task_is_stopped(t); i++)
         udelay(50);
+    pr_info("mykc_call: after SIGSTOP stopped=%d\n", task_is_stopped(t));
     if (!task_is_stopped(t)) {
+        pr_info("mykc_call: stop timeout, abort\n");
         put_task_struct(t);
         return -ETIMEDOUT;
     }
@@ -609,6 +621,8 @@ static long mykc_do_call(struct mykc_call __user *uarg)
         if (task_is_stopped(t))
             break;
     }
+
+    pr_info("mykc_call: poll end status=%d ret=%#llx\n", req.status, (unsigned long long)req.ret);
 
     /* 5. 恢复现场 */
     send_sig(SIGSTOP, t, 1);
