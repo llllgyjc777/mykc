@@ -73,6 +73,16 @@ struct mykc_fd {
     __u64  fd;              /* 输出：注入的 fd 号 */
 };
 
+/* ---------- v36: 目标线程寄存器快照 ---------- */
+struct mykc_regs {
+    __u32 pid;      /* 输入：目标进程 */
+    __u32 _pad;
+    __u64 x[31];
+    __u64 sp;
+    __u64 pc;
+    __u64 pstate;
+};
+
 /* ---------- v35: 远程调用（内核态改寄存器执行任意函数） ---------- */
 struct mykc_call {
     __u32  pid;             /* 目标进程 */
@@ -130,6 +140,8 @@ struct mykc_box {
 #define MYKC_IO_FIND_PROC     _IOWR(MYKC_MAGIC, 15, struct mykc_findproc)
 /* v35: 远程调用（停线程 -> 改 regs -> 放行 -> 轮询返回 -> 恢复） */
 #define MYKC_IO_CALL          _IOWR(MYKC_MAGIC, 16, struct mykc_call)
+#define MYKC_IO_GETREGS       _IOR(MYKC_MAGIC, 17, struct mykc_regs)
+#define MYKC_IO_SET_STOPPED   _IOW(MYKC_MAGIC, 18, int)
 
 /* 隐身等级（数字越大越隐蔽；0=全公开，调试用） */
 #define MYKC_STEALTH_NONE     0u  /* 全公开 */

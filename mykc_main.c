@@ -577,7 +577,7 @@ static long mykc_do_call(struct mykc_call __user *uarg)
     /* 1. 停到用户态 */
     send_sig(SIGSTOP, t, 1);
     for (i = 0; i < 2000 && !task_is_stopped(t); i++)
-        msleep(1);
+        udelay(50);
     if (!task_is_stopped(t)) {
         put_task_struct(t);
         return -ETIMEDOUT;
@@ -600,7 +600,7 @@ static long mykc_do_call(struct mykc_call __user *uarg)
     req.ret = 0;
     req.status = -ETIMEDOUT;
     for (i = 0; i < (int)req.timeout_ms; i++) {
-        msleep(1);
+        udelay(50);
         if (task_pt_regs(t)->pc == req.lr) {
             req.ret = task_pt_regs(t)->regs[0];
             req.status = 0;
@@ -613,7 +613,7 @@ static long mykc_do_call(struct mykc_call __user *uarg)
     /* 5. 恢复现场 */
     send_sig(SIGSTOP, t, 1);
     for (i = 0; i < 2000 && !task_is_stopped(t); i++)
-        msleep(1);
+        udelay(50);
     memcpy(task_pt_regs(t), &saved, sizeof(saved));
     send_sig(SIGCONT, t, 1);
 
@@ -778,6 +778,34 @@ static long mykc_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
         if (!pid) return -ESRCH;
         fp.out_pid = pid;
         if (copy_to_user(uarg, &fp, sizeof(fp))) return -EFAULT;
+        return 0;
+    }
+
+    /* v36: 读取目标线程寄存器快照（给 CALL 取 lr 用） */
+    case MYKC_IO_GETREGS: {
+        struct mykc_regs out;
+        struct task_struct *t;
+        struct pid *p;
+        struct pt_regs *r;
+        int i;
+
+        if (copy_from_user(&out, uarg, sizeof(out))) return -EFAULT;
+        if ((int)out.pid <= 0) return -EINVAL;
+        p = find_get_pid((pid_t)out.pid);
+        if (!p) return -ESRCH;
+        t = get_pid_task(p, PIDTYPE_PID);
+        put_pid(p);
+        if (!t) return -ESRCH;
+
+        r = task_pt_regs(t);
+        if (!r) { put_task_struct(t); return -EINVAL; }
+        for (i = 0; i < 31; i++) out.x[i] = r->regs[i];
+        out.sp = r->sp;
+        out.pc = r->pc;
+        out.pstate = r->pstate;
+        put_task_struct(t);
+
+        if (copy_to_user(uarg, &out, sizeof(out))) return -EFAULT;
         return 0;
     }
 
