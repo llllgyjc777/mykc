@@ -66,6 +66,7 @@
 /* v35: 远程调用需要的头 */
 #include <asm/ptrace.h>
 #include <linux/sched/signal.h>
+#include <linux/delay.h>
 /* ★ v3: 去掉 <asm/memory.h> —— 它会经 __pa/__va/MODULES_VADDR 宏展开引入 UND _text */
 
 #include "mykc.h"
